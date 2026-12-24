@@ -5,7 +5,7 @@ def dump_excel(file_path):
     wb = openpyxl.load_workbook(file_path, data_only=True)
 
     # Берем только нужные листы (Пн-Пт)
-    target_sheets = ["26год пон", "ВТ 02.09", "ср.03.09", "чт.04.09.25", "пт 05.09."]
+    target_sheets = ["26год пон", "Т 02.09", "ср.03.09", "чт.04.09.25", "пт 05.09."]
 
     with open("dump.txt", "w", encoding="utf-8") as f:
         for sheet_name in target_sheets:

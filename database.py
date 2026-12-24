@@ -1,16 +1,27 @@
 import sqlite3
+import os
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = Path("/data/smartroom.db")
+
+# Проверяем, есть ли папка /data (это признак Railway)
+if os.path.exists("/data"):
+    DB_PATH = Path("/data/smartroom.db")
+else:
+    # Локальная разработка
+    DB_DIR = BASE_DIR / "instance"
+    DB_PATH = DB_DIR / "smartroom.db"
 
 
 def get_connection():
+    # Создаем папку, если её нет (только для локальной работы)
+    if not os.path.exists("/data"):
+        DB_PATH.parent.mkdir(exist_ok=True)
+
     connection = sqlite3.connect(DB_PATH)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     return connection
-
 
 def init_db():
     with get_connection() as db:

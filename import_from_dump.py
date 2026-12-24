@@ -1,6 +1,17 @@
 import sqlite3
 import re
+from datetime import datetime
 from database import get_connection
+
+# Жесткая привязка листов к датам (Пн-Пт)
+# 31 августа 2026 - это понедельник, 1 сентября - вторник и т.д.
+DATE_MAP = {
+    "26год пон": "2026-08-31",  # Понедельник
+    "ВТ 02.09": "2026-09-01",  # Вторник
+    "ср.03.09": "2026-09-02",  # Среда
+    "чт.04.09": "2026-09-03",  # Четверг
+    "пт 05.09": "2026-09-04"  # Пятница
+}
 
 
 def find_teacher_id(db, name):
@@ -12,6 +23,7 @@ def find_teacher_id(db, name):
     if row:
         return row["id"]
 
+    # Ищем по фамилии (первому слову)
     surname = name.split()[0].replace(".", "").lower()
     all_t = db.execute("SELECT id, full_name FROM teachers").fetchall()
     for t in all_t:
@@ -19,6 +31,7 @@ def find_teacher_id(db, name):
         if db_surname == surname:
             return t["id"]
 
+    # Если не нашли — Вакансия
     row = db.execute("SELECT id FROM teachers WHERE full_name = 'Вакансия'").fetchone()
     return row["id"] if row else None
 
@@ -59,17 +72,11 @@ def clean_room_name(room_str):
 
 def import_dump():
     with get_connection() as db:
-        # 1. Создаем аудиторию "Не указана", если её нет
-        db.execute("INSERT OR IGNORE INTO rooms (name, capacity, has_computers) VALUES ('Не указана', 30, 0)")
-
-        # 2. Очищаем старые данные
+        # 1. Очищаем ТОЛЬКО расписание (lessons), чтобы не было дублей
         db.execute("DELETE FROM lessons")
-        #db.execute("DELETE FROM rooms")
-        db.execute("DELETE FROM groups")
-        db.execute("DELETE FROM subjects")
 
-        # 3. Пересоздаем "Не указана" (потому что DELETE FROM rooms её удалил)
-        db.execute("INSERT OR IGNORE INTO rooms (name, capacity, has_computers) VALUES ('Не указана', 30, 0)")
+        # Проверяем, что "Вакансия" существует
+        db.execute("INSERT OR IGNORE INTO teachers (full_name) VALUES ('Вакансия')")
 
         current_date = None
         rows_added = 0
@@ -81,22 +88,23 @@ def import_dump():
                 if not line:
                     continue
 
+                # Определяем дату по названию листа
                 if line.startswith("=== ЛИСТ:"):
-                    if "26год пон" in line:
-                        current_date = "2026-08-31" # Понедельник
-                    elif "ВТ 02.09" in line:
-                        current_date = "2026-09-01" # Вторник
-                    elif "ср.03.09" in line:
-                        current_date = "2026-09-02" # Среда
-                    elif "чт.04.09" in line:
-                        current_date = "2026-09-03" # Четверг
-                    elif "пт 05.09" in line:
-                        current_date = "2026-09-04" # Пятница
+                    found = False
+                    for sheet_name, date_val in DATE_MAP.items():
+                        if sheet_name in line:
+                            current_date = date_val
+                            found = True
+                            break
+                    if not found:
+                        current_date = None
                     continue
 
-                if "Уақыты" in line or "Пәндер" in line or "Группа" in line:
+                # Пропускаем мусорные строки
+                if "Уақыты" in line or "Пәндер" in line or "Группа" in line or "НЕ НАЙДЕН" in line:
                     continue
 
+                # Парсим строку: Группа | Время | Предмет | Препод | Аудитория
                 parts = [p.strip() for p in line.split("|")]
                 if len(parts) < 5:
                     continue
@@ -107,14 +115,14 @@ def import_dump():
                 teacher_name = parts[3]
                 room_name = clean_room_name(parts[4])
 
-                # Если аудитория пустая или "НЕТ" — ставим "Не указана"
-                if not room_name or room_name == "НЕТ":
-                    room_name = "Не указана"
+                if not current_date:
+                    continue
 
-                if "-" not in group_name:
+                if not group_name or "-" not in group_name:
                     continue
                 group_name = group_name.replace(" ", "").upper()
 
+                # Парсим время (например, 08:00-09:20)
                 match = re.search(r'(\d{1,2})[:\.](\d{2})\s*[-—]\s*(\d{1,2})[:\.\-](\d{2})', time_str)
                 if not match:
                     continue
@@ -126,21 +134,35 @@ def import_dump():
                 if start_time >= end_time:
                     continue
 
+                # Определяем курс
                 course = 1
                 match_course = re.search(r'\d', group_name)
                 if match_course:
                     course = int(match_course.group(0))
 
+                # Ищем или создаем группу, препода, предмет, аудиторию
                 group_id = get_or_create(db, "groups", "name", group_name, {"students_count": 25, "course": course})
                 teacher_id = find_teacher_id(db, teacher_name)
+
+                # Проверяем, нужны ли компьютеры (для предмета)
                 requires_pc = 1 if "информат" in subject_name.lower() or "программ" in subject_name.lower() else 0
                 lang = detect_language(subject_name)
+
                 subject_id = get_or_create(db, "subjects", "name", subject_name,
                                            {"requires_computers": requires_pc, "language": lang})
                 room_id = get_or_create(db, "rooms", "name", room_name, {"capacity": 30, "has_computers": requires_pc})
 
                 if not group_id or not teacher_id or not subject_id or not room_id:
                     errors.append(f"Пропущена пара: {group_name} | {time_str} | {subject_name} (не найдены связи)")
+                    continue
+
+                # Проверка на дубликат пары (группа + дата + время)
+                existing = db.execute("""
+                    SELECT id FROM lessons 
+                    WHERE group_id = ? AND lesson_date = ? AND start_time = ?
+                """, (group_id, current_date, start_time)).fetchone()
+
+                if existing:
                     continue
 
                 try:
@@ -157,6 +179,7 @@ def import_dump():
             print("\n--- ОШИБКИ ---")
             for err in errors[:10]:
                 print(err)
+
 
 if __name__ == "__main__":
     import_dump()
