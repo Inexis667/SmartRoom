@@ -17,6 +17,9 @@
         <label class="checkbox-label">
             <input type="checkbox" name="has_projector" {% if room.has_projector %}checked{% endif %}> Есть проектор
         </label>
+        <label class="checkbox-label">
+            <input type="checkbox" name="has_computers" {% if room.has_computers %}checked{% endif %}> Есть ПК
+        </label>
 
         <button type="submit" class="btn-primary">Сохранить изменения</button>
     </form>

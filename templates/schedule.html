@@ -84,7 +84,7 @@
         </form>
     </div>
 
-    {% set day_names = {1: "Понедельник", 2: "Вторник", 3: "Среда", 4: "Четверг", 5: "Пятница"} %}
+    {% set day_names = {1: "Понедельник", 2: "Вторник", 3: "Среда", 4: "Четверг", 5: "Пятница", 6: "Суббота", 0: "Воскресенье"} %}
 
     {% for day_num, day_name in day_names.items() %}
         {% set day_lessons = lessons | selectattr("weekday", "equalto", day_num) | list %}
@@ -123,6 +123,7 @@
                             <td><strong>{{ lesson.room_name }}</strong></td>
                             {% if not is_readonly %}
                             <td>
+                                <a href="{{ url_for('edit_lesson', lesson_id=lesson.id, group=current_group or none, teacher=current_teacher or none) }}" class="btn-icon text-blue" title="Редактировать"><i class="fa-solid fa-pen"></i></a>
                                 <form action="/schedule/delete/{{ lesson.id }}" method="POST" class="inline-action">
                                     <button type="submit" class="btn-icon text-red" title="Отменить пару"><i class="fa-solid fa-trash"></i></button>
                                 </form>

@@ -1,20 +1,27 @@
-import sqlite3
+import io
+import os
 import re
+import secrets
+import sqlite3
+import tempfile
 from datetime import datetime
-from flask import Flask, render_template, request, redirect, url_for, abort, session
+from flask import Flask, render_template, request, redirect, url_for, abort, session, send_file
 from werkzeug.security import generate_password_hash, check_password_hash
 
+import database
 from database import init_db, get_connection
 
 app = Flask(__name__)
-app.secret_key = 'super_secret_key_12345'  # Обязательно для сессий (можно любую строку)
+# Ключ сессий: из переменной окружения SECRET_KEY, иначе случайный при каждом запуске
+app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 init_db()
 
 # --- ПАРОЛЬ АДМИНИСТРАТОРА ---
 # Логин: admin
-# Пароль: admin123 (в реальной жизни это не пишут в коде, но для защиты проекта пойдет)
+# Пароль задаётся переменной окружения ADMIN_PASSWORD (без неё — admin123)
 ADMIN_LOGIN = "admin"
-ADMIN_PASSWORD_HASH = generate_password_hash("admin123")
+ADMIN_PASSWORD_HASH = generate_password_hash(os.environ.get("ADMIN_PASSWORD") or "admin123")
 
 
 # Проверка: если в сессии нет ключа admin, значит пользователь — гость
@@ -91,6 +98,8 @@ def index():
 def rooms():
     search = request.args.get("search", "").strip()
     floor_filter = request.args.get("floor", "")
+    if not floor_filter.isdecimal():
+        floor_filter = ""
 
     with get_connection() as db:
         query = "SELECT * FROM rooms WHERE 1=1"
@@ -116,6 +125,7 @@ def add_room():
     name = request.form.get("name", "").strip()
     has_board = 1 if request.form.get("has_board") == "on" else 0
     has_projector = 1 if request.form.get("has_projector") == "on" else 0
+    has_computers = 1 if request.form.get("has_computers") == "on" else 0
 
     try:
         capacity = int(request.form.get("capacity", "0"))
@@ -128,8 +138,8 @@ def add_room():
     with get_connection() as db:
         try:
             db.execute(
-                "INSERT INTO rooms (name, capacity, has_board, has_projector) VALUES (?, ?, ?, ?)",
-                (name, capacity, has_board, has_projector)
+                "INSERT INTO rooms (name, capacity, has_board, has_projector, has_computers) VALUES (?, ?, ?, ?, ?)",
+                (name, capacity, has_board, has_projector, has_computers)
             )
         except sqlite3.IntegrityError:
             return "Аудитория с таким номером уже существует.", 400
@@ -139,6 +149,11 @@ def add_room():
 @app.route("/rooms/delete/<int:room_id>", methods=["POST"])
 def delete_room(room_id):
     with get_connection() as db:
+        # Схему аудитории не удаляем вместе с аудиторией, чтобы она не пропала случайно
+        seats_count = db.execute("SELECT COUNT(*) FROM seats WHERE room_id = ?", (room_id,)).fetchone()[0]
+        if seats_count:
+            abort(400, description=f"У аудитории есть схема (объектов: {seats_count}). "
+                                   "Чтобы она не пропала, удаление запрещено. Сначала очистите схему в конструкторе.")
         try:
             db.execute("DELETE FROM rooms WHERE id = ?", (room_id,))
         except sqlite3.IntegrityError:
@@ -160,6 +175,7 @@ def update_room(room_id):
     name = request.form.get("name", "").strip()
     has_board = 1 if request.form.get("has_board") == "on" else 0
     has_projector = 1 if request.form.get("has_projector") == "on" else 0
+    has_computers = 1 if request.form.get("has_computers") == "on" else 0
 
     try:
         capacity = int(request.form.get("capacity", "0"))
@@ -173,9 +189,9 @@ def update_room(room_id):
         try:
             db.execute("""
                 UPDATE rooms 
-                SET name = ?, capacity = ?, has_board = ?, has_projector = ?
+                SET name = ?, capacity = ?, has_board = ?, has_projector = ?, has_computers = ?
                 WHERE id = ?
-            """, (name, capacity, has_board, has_projector, room_id))
+            """, (name, capacity, has_board, has_projector, has_computers, room_id))
         except sqlite3.IntegrityError:
             return "Аудитория с таким номером уже существует.", 400
 
@@ -198,7 +214,9 @@ def view_room(room_id):
                 "seat_number": row["seat_number"],
                 "type": row["type"],
                 "pos_x": row["pos_x"],
-                "pos_y": row["pos_y"], # <--- ДОБАВИЛИ ЭТУ СТРОКУ
+                "pos_y": row["pos_y"],
+                "has_socket": row["has_socket"],
+                "is_computer": row["is_computer"],
                 "pos_z": row["pos_z"] if "pos_z" in row.keys() else 0,
                 "rotation": row["rotation"] if "rotation" in row.keys() else 0
             })
@@ -208,16 +226,27 @@ def view_room(room_id):
 
 @app.route("/rooms/<int:room_id>/seats/save", methods=["POST"])
 def save_seats(room_id):
-    data = request.json
-    with get_connection() as db:
-        db.execute("DELETE FROM seats WHERE room_id = ?", (room_id,))
+    data = request.get_json(silent=True)
+    # Сначала полностью разбираем данные, и только потом трогаем старую схему
+    try:
+        if not isinstance(data, list):
+            raise TypeError
+        rows = [(room_id, str(item["number"]), str(item["type"]),
+                 float(item["x"]), float(item["y"]), float(item.get("z", 0)),
+                 float(item.get("rotation", 0)),
+                 int(bool(item.get("has_socket"))), int(bool(item.get("is_computer"))))
+                for item in data]
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return {"status": "error", "message": "Неверные данные схемы"}, 400
 
-        for item in data:
-            db.execute("""
-                INSERT INTO seats (room_id, seat_number, type, pos_x, pos_y, pos_z, rotation)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-            """, (room_id, item['number'], item['type'], item['x'], item['y'], item.get('z', 0),
-                  item.get('rotation', 0)))
+    with get_connection() as db:
+        if not db.execute("SELECT 1 FROM rooms WHERE id = ?", (room_id,)).fetchone():
+            return {"status": "error", "message": "Аудитория не найдена"}, 404
+        db.execute("DELETE FROM seats WHERE room_id = ?", (room_id,))
+        db.executemany("""
+            INSERT INTO seats (room_id, seat_number, type, pos_x, pos_y, pos_z, rotation, has_socket, is_computer)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, rows)
 
     return {"status": "ok"}
 
@@ -259,6 +288,8 @@ def delete_seat(room_id, seat_id):
 @app.route("/groups")
 def groups():
     course_filter = request.args.get("course", "")
+    if not course_filter.isdecimal():
+        course_filter = ""
     search = request.args.get("search", "").strip()
 
     with get_connection() as db:
@@ -377,6 +408,17 @@ def add_teacher():
     return redirect(url_for("teachers"))
 
 
+@app.route("/teachers/edit/<int:teacher_id>", methods=["POST"])
+def update_teacher(teacher_id):
+    full_name = request.form.get("full_name", "").strip()
+    if not full_name:
+        abort(400, description="Введите имя преподавателя.")
+
+    with get_connection() as db:
+        db.execute("UPDATE teachers SET full_name = ? WHERE id = ?", (full_name, teacher_id))
+    return redirect(url_for("teachers"))
+
+
 @app.route("/teachers/delete/<int:teacher_id>", methods=["POST"])
 def delete_teacher(teacher_id):
     with get_connection() as db:
@@ -471,20 +513,83 @@ def update_subject(subject_id):
 
 # --- РАСПИСАНИЕ ---
 
-def has_conflict(db, lesson_date, start_time, end_time, field, value):
+# Расписание недельное: занятие повторяется по своему дню недели.
+# "Вакансия" и "Не указана" — заглушки, их занятость не проверяется.
+def has_conflict(db, lesson_date, start_time, end_time, field, value, exclude_id=0):
     allowed_fields = {"room_id", "group_id", "teacher_id"}
     if field not in allowed_fields:
         raise ValueError("Недопустимое поле")
 
+    if field == "room_id" and db.execute("SELECT 1 FROM rooms WHERE id = ? AND name = 'Не указана'", (value,)).fetchone():
+        return False
+    if field == "teacher_id" and db.execute("SELECT 1 FROM teachers WHERE id = ? AND full_name = 'Вакансия'", (value,)).fetchone():
+        return False
+
     query = f"""
         SELECT id FROM lessons
-        WHERE lesson_date = ?
+        WHERE strftime('%w', lesson_date) = strftime('%w', ?)
           AND {field} = ?
           AND start_time < ?
           AND end_time > ?
+          AND id != ?
     """
-    result = db.execute(query, (lesson_date, value, end_time, start_time)).fetchone()
+    result = db.execute(query, (lesson_date, value, end_time, start_time, exclude_id)).fetchone()
     return result is not None
+
+
+LESSON_FIELDS = ("group_id", "teacher_id", "subject_id", "room_id", "lesson_date", "start_time", "end_time")
+
+
+def read_lesson_form():
+    return {name: request.form.get(name, "").strip() for name in LESSON_FIELDS}
+
+
+def lesson_error(db, data, old=None):
+    """Возвращает текст ошибки или None. При редактировании (old) проверяется только то, что изменили."""
+    if not all(data.values()):
+        return "Заполните все поля."
+    try:
+        datetime.strptime(data["lesson_date"], "%Y-%m-%d")
+        datetime.strptime(data["start_time"], "%H:%M")
+        datetime.strptime(data["end_time"], "%H:%M")
+    except ValueError:
+        return "Неверный формат даты или времени."
+    if data["start_time"] >= data["end_time"]:
+        return "Время начала должно быть раньше времени окончания."
+
+    room = db.execute("SELECT * FROM rooms WHERE id = ?", (data["room_id"],)).fetchone()
+    group = db.execute("SELECT * FROM groups WHERE id = ?", (data["group_id"],)).fetchone()
+    subject = db.execute("SELECT * FROM subjects WHERE id = ?", (data["subject_id"],)).fetchone()
+    teacher = db.execute("SELECT * FROM teachers WHERE id = ?", (data["teacher_id"],)).fetchone()
+    if not all([room, group, subject, teacher]):
+        return "Выбранная запись не найдена. Обновите страницу."
+
+    def changed(*names):
+        return old is None or any(str(old[n]) != data[n] for n in names)
+
+    weekday = lambda d: datetime.strptime(d, "%Y-%m-%d").weekday()
+    time_changed = (changed("start_time", "end_time")
+                    or weekday(old["lesson_date"]) != weekday(data["lesson_date"]))
+
+    messages = {
+        "group_id": "Конфликт: у этой группы уже есть занятие в это время.",
+        "teacher_id": "Конфликт: этот преподаватель уже занят в это время.",
+        "room_id": "Конфликт: эта аудитория уже занята в это время.",
+    }
+    for field, message in messages.items():
+        if (time_changed or changed(field)) and has_conflict(
+                db, data["lesson_date"], data["start_time"], data["end_time"],
+                field, data[field], old["id"] if old else 0):
+            return message
+
+    if changed("room_id", "group_id") and room["capacity"] < group["students_count"]:
+        return f"Вместимость аудитории ({room['capacity']}) меньше, чем студентов в группе ({group['students_count']})."
+    if changed("room_id", "subject_id"):
+        if subject["requires_board"] and not room["has_board"]:
+            return "Для этого предмета требуется доска, а в аудитории её нет."
+        if subject["requires_projector"] and not room["has_projector"]:
+            return "Для этого предмета требуется проектор, а в аудитории его нет."
+    return None
 
 
 @app.route("/schedule")
@@ -511,7 +616,7 @@ def schedule():
             JOIN teachers ON teachers.id = lessons.teacher_id
             JOIN subjects ON subjects.id = lessons.subject_id
             JOIN rooms ON rooms.id = lessons.room_id
-            WHERE CAST(strftime('%w', lesson_date) AS INTEGER) BETWEEN 1 AND 5
+            WHERE 1=1
         """
 
         conditions = []
@@ -542,50 +647,54 @@ def schedule():
 
 @app.route("/schedule/add", methods=["POST"])
 def add_lesson():
-    group_id = request.form.get("group_id")
-    teacher_id = request.form.get("teacher_id")
-    subject_id = request.form.get("subject_id")
-    room_id = request.form.get("room_id")
-    lesson_date = request.form.get("lesson_date")
-    start_time = request.form.get("start_time")
-    end_time = request.form.get("end_time")
-
-    if not all([group_id, teacher_id, subject_id, room_id, lesson_date, start_time, end_time]):
-        return "Заполните все поля.", 400
-
-    if start_time >= end_time:
-        return "Время начала должно быть раньше времени окончания.", 400
-
+    data = read_lesson_form()
     with get_connection() as db:
-        # Проверка конфликтов
-        if has_conflict(db, lesson_date, start_time, end_time, "group_id", group_id):
-            return "Конфликт: у этой группы уже есть занятие в это время.", 400
-        if has_conflict(db, lesson_date, start_time, end_time, "teacher_id", teacher_id):
-            return "Конфликт: этот преподаватель уже занят в это время.", 400
-        if has_conflict(db, lesson_date, start_time, end_time, "room_id", room_id):
-            return "Конфликт: эта аудитория уже занята в это время.", 400
+        error = lesson_error(db, data)
+        if error:
+            abort(400, description=error)
 
-        # Проверка вместимости и оборудования
-        room = db.execute("SELECT capacity, has_board, has_projector FROM rooms WHERE id = ?", (room_id,)).fetchone()
-        group = db.execute("SELECT students_count FROM groups WHERE id = ?", (group_id,)).fetchone()
-        subject = db.execute("SELECT requires_board, requires_projector FROM subjects WHERE id = ?", (subject_id,)).fetchone()
-
-        if room["capacity"] < group["students_count"]:
-            return f"Ошибка: вместимость аудитории ({room['capacity']}) меньше, чем студентов в группе ({group['students_count']}).", 400
-
-        if subject["requires_board"] and not room["has_board"]:
-            return "Ошибка: для этого предмета требуется доска, а в аудитории её нет.", 400
-
-        if subject["requires_projector"] and not room["has_projector"]:
-            return "Ошибка: для этого предмета требуется проектор, а в аудитории его нет.", 400
-
-        # СОХРАНЕНИЕ ЗАНЯТИЯ (вот этого не хватало)
-        db.execute("""
-            INSERT INTO lessons (group_id, teacher_id, subject_id, room_id, lesson_date, start_time, end_time)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        """, (group_id, teacher_id, subject_id, room_id, lesson_date, start_time, end_time))
+        db.execute(f"INSERT INTO lessons ({', '.join(LESSON_FIELDS)}) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                   [data[name] for name in LESSON_FIELDS])
 
     return redirect(url_for("schedule"))
+
+
+@app.route("/schedule/edit/<int:lesson_id>", methods=["GET", "POST"])
+def edit_lesson(lesson_id):
+    if not session.get("is_admin"):
+        return redirect(url_for("login"))
+
+    filters = {"group": request.args.get("group") or None, "teacher": request.args.get("teacher") or None}
+    error = None
+
+    with get_connection() as db:
+        lesson = db.execute("SELECT * FROM lessons WHERE id = ?", (lesson_id,)).fetchone()
+        if not lesson:
+            abort(404)
+        form = dict(lesson)
+
+        if request.method == "POST":
+            data = read_lesson_form()
+            form.update(data)
+            # "Сохранить несмотря на предупреждение" не отменяет проверку самих данных
+            force = request.form.get("force") == "on"
+            error = lesson_error(db, data, old=lesson)
+            can_force = error and error.startswith(("Конфликт", "Вместимость", "Для этого предмета"))
+            if not error or (force and can_force):
+                db.execute(f"UPDATE lessons SET {', '.join(n + ' = ?' for n in LESSON_FIELDS)} WHERE id = ?",
+                           [data[name] for name in LESSON_FIELDS] + [lesson_id])
+                return redirect(url_for("schedule", **filters))
+
+        options = {
+            "group_id": db.execute("SELECT id, name FROM groups ORDER BY name").fetchall(),
+            "teacher_id": db.execute("SELECT id, full_name AS name FROM teachers ORDER BY full_name").fetchall(),
+            "subject_id": db.execute("SELECT id, name FROM subjects ORDER BY name").fetchall(),
+            "room_id": db.execute("SELECT id, name FROM rooms WHERE is_available = 1 OR id = ? ORDER BY name",
+                                  (lesson["room_id"],)).fetchall(),
+        }
+
+    return render_template("lesson_edit.html", lesson_id=lesson_id, form=form, options=options,
+                           error=error, filters=filters), 400 if error else 200
 
 
 @app.route("/schedule/delete/<int:lesson_id>", methods=["POST"])
@@ -626,9 +735,10 @@ def search_free_rooms():
             WHERE is_available = 1
               AND capacity >= ?
               AND (? = 0 OR has_computers = 1)
+              AND name != 'Не указана'
               AND id NOT IN (
                   SELECT room_id FROM lessons
-                  WHERE lesson_date = ?
+                  WHERE strftime('%w', lesson_date) = strftime('%w', ?)
                     AND start_time < ?
                     AND end_time > ?
               )
@@ -664,6 +774,26 @@ def stats():
         lesson_counts = [row["lesson_count"] for row in data]
 
     return render_template("stats.html", room_names=room_names, lesson_counts=lesson_counts)
+
+@app.route("/backup")
+def backup():
+    """Скачать копию базы (расписание и схемы аудиторий). Саму базу не изменяет."""
+    if not session.get("is_admin"):
+        return redirect(url_for("login"))
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "backup.db")
+        source = sqlite3.connect(database.DB_PATH)
+        target = sqlite3.connect(path)
+        source.backup(target)
+        source.close()
+        target.close()
+        with open(path, "rb") as f:
+            content = io.BytesIO(f.read())
+
+    name = f"smartroom_{datetime.now():%Y-%m-%d_%H-%M}.db"
+    return send_file(content, as_attachment=True, download_name=name)
+
 
 @app.route("/check-db")
 def check_db():

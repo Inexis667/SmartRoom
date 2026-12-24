@@ -16,6 +16,7 @@
         <h2 style="margin: 0; color: #1e293b;">3D-Конструктор: {{ room.name }}</h2>
     </div>
     <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+        {% if not is_readonly %}
         <div id="toolbar" style="display: none; gap: 8px; flex-wrap: wrap; align-items: center;">
             <span style="font-weight: 600; color: #64748b; font-size: 14px; margin-right: 5px;">Инструменты:</span>
 
@@ -46,6 +47,7 @@
             <button onclick="saveLayout()" class="btn-primary" style="background: #10b981; padding: 8px 12px;">Сохранить</button>
         </div>
         <button onclick="toggleEdit()" id="editBtn" class="btn-primary" style="background: #0f172a;">Режим редактирования</button>
+        {% endif %}
         <a href="/rooms" style="text-decoration: none; background: white; color: #0f172a; padding: 10px 20px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); font-weight: 600; border: 1px solid #e2e8f0;">← Назад</a>
     </div>
 </div>
@@ -373,7 +375,8 @@
         else if (item.type === 'door') obj = createDoor(x, y, z);
 
         if (obj) {
-            obj.userData = { type: item.type, number: item.seat_number };
+            obj.userData = { type: item.type, number: item.seat_number,
+                             has_socket: item.has_socket, is_computer: item.is_computer };
             obj.rotation.y = item.rotation || 0;
             scene.add(obj);
             objects.push(obj);
@@ -433,15 +436,23 @@
                 x: x,
                 y: y,
                 z: z,
-                rotation: obj.rotation.y
+                rotation: obj.rotation.y,
+                has_socket: obj.userData.has_socket || 0,
+                is_computer: obj.userData.is_computer || 0
             };
         });
+
+        if (data.length === 0 && !confirm('Схема пустая. Удалить все объекты этой аудитории?')) return;
 
         fetch(`/rooms/{{ room.id }}/seats/save`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(data)
-        }).then(res => res.json()).then(() => alert('Сохранено!'));
+        }).then(res => {
+            if (!res.ok) throw new Error(res.status);
+            return res.json();
+        }).then(() => alert('Сохранено!'))
+          .catch(() => alert('НЕ сохранено! Не закрывайте эту страницу: войдите как администратор в другой вкладке и нажмите «Сохранить» ещё раз.'));
     };
 
     const raycaster = new THREE.Raycaster();

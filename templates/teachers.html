@@ -36,7 +36,16 @@
             {% for teacher in teachers %}
             <tr>
                 <td>{{ loop.index }}</td>
-                <td><strong>{{ teacher.full_name }}</strong></td>
+                <td>
+                    {% if is_readonly %}
+                    <strong>{{ teacher.full_name }}</strong>
+                    {% else %}
+                    <form action="/teachers/edit/{{ teacher.id }}" method="POST" style="display: flex; gap: 6px;">
+                        <input type="text" name="full_name" value="{{ teacher.full_name }}" required style="flex: 1;">
+                        <button type="submit" class="btn-icon text-blue" title="Сохранить имя"><i class="fa-solid fa-floppy-disk"></i></button>
+                    </form>
+                    {% endif %}
+                </td>
                 {% if not is_readonly %}
                 <td>
                     <form action="/teachers/delete/{{ teacher.id }}" method="POST" class="inline-action">
