@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>SmartRoom</title>
     <!-- Подключаем шрифт и иконки -->
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -57,11 +57,13 @@
         </nav>
     </aside>
 
+    <div class="menu-backdrop"></div>
+
     <!-- Основная часть -->
     <div class="main-content">
         <!-- Верхняя панель -->
         <header class="topbar">
-            <div></div>
+            <button type="button" class="menu-toggle" aria-label="Меню">☰</button>
             <div class="user-profile">
                 <div class="avatar"><i class="fa-solid fa-user"></i></div>
                 <span>{{ 'Гость' if is_readonly else 'Администратор' }}</span>
@@ -79,6 +81,21 @@
     // Подтверждение перед любым удалением
     document.querySelectorAll('form[action*="/delete/"]').forEach(form => {
         form.addEventListener('submit', e => { if (!confirm('Точно удалить?')) e.preventDefault(); });
+    });
+</script>
+
+<script>
+    // Меню на телефоне
+    document.querySelectorAll('.menu-toggle, .menu-backdrop').forEach(el =>
+        el.addEventListener('click', () => document.body.classList.toggle('menu-open')));
+
+    // Подписи для ячеек: на телефоне строка таблицы превращается в карточку
+    document.querySelectorAll('.data-table').forEach(table => {
+        const titles = [...table.querySelectorAll('thead th')].map(th => th.textContent.trim());
+        table.querySelectorAll('tbody tr').forEach(row => [...row.cells].forEach((cell, i) => {
+            if (cell.colSpan === 1) cell.dataset.label = titles[i] || '';
+            if (!cell.children.length && !cell.textContent.trim()) cell.classList.add('empty');
+        }));
     });
 </script>
 

@@ -332,113 +332,66 @@ input[type="text"]:focus, input[type="number"]:focus, input[type="date"]:focus, 
     color: #10b981;
 }
 
-/* =========================================
-   МОБИЛЬНАЯ ВЕРСИЯ (Адаптивность)
-   ========================================= */
-
-@media (max-width: 768px) {
-    /* 1. Меняем layout с горизонтального на вертикальный */
-    .layout {
-        flex-direction: column;
-    }
-
-    /* 2. Сайдбар превращаем в горизонтальное меню сверху */
-    .sidebar {
-        width: 100%;
-        padding: 10px 0;
-        flex-direction: row;
-        overflow-x: auto; /* Позволяет скроллить меню по горизонтали, если не влезает */
-        border-bottom: 1px solid #1e293b;
-    }
-
-    .logo {
-        padding: 0 15px 0 0;
-        margin-bottom: 0;
-        border-bottom: none;
-        border-right: 1px solid #1e293b;
-        font-size: 18px;
-        flex-shrink: 0;
-    }
-
-    /* Скрываем текст в меню, оставляем только иконки */
-    .menu {
-        flex-direction: row;
-        align-items: center;
-    }
-
-    .menu a {
-        padding: 10px 15px;
-        font-size: 0; /* Скрываем текст */
-        flex-shrink: 0;
-    }
-
-    .menu a i {
-        font-size: 20px; /* Оставляем только иконки */
-        margin: 0;
-    }
-
-    /* 3. Основной контент занимает все оставшееся место */
-    .main-content {
-        width: 100%;
-        height: calc(100vh - 60px); /* Высота экрана минус высота верхнего меню */
-    }
-
-    /* 4. Верхняя панель (поиск и профиль) */
-    .topbar {
-        padding: 0 15px;
-        height: 60px;
-    }
-
-    .search-bar {
-        width: 100%;
-        max-width: 200px;
-    }
-
-    .user-profile span {
-        display: none; /* Скрываем текст "Администратор" */
-    }
-
-    /* 5. Карточки (дашборд) делаем в один столбец */
-    .dashboard, .grid-form {
-        grid-template-columns: 1fr;
-    }
-
-    /* 6. Таблицы делаем скроллируемыми */
-    .data-table {
-        display: block;
-        overflow-x: auto;
-        white-space: nowrap;
-    }
-
-    /* 7. Конструктор (3D) подстраиваем под ширину */
-    #3d-container {
-        height: 400px; /* Уменьшаем высоту на телефоне */
-    }
-
-    /* 8. Кнопки инструментов в 3D-конструкторе */
-    #toolbar {
-        flex-wrap: wrap;
-    }
-    #toolbar button {
-        padding: 6px 10px !important;
-        font-size: 12px !important;
-    }
-
-    /* 9. Формы делаем вертикальными */
-    .inline-form {
-        flex-direction: column;
-        align-items: stretch;
-    }
-    .inline-form input, .inline-form select, .inline-form button {
-        width: 100%;
-    }
-
-    /* 10. Карточки этажей — в один столбец */
-    .dashboard .card {
-        width: 100%;
-    }
-}
-
 /* Кнопки выбора пары */
 .pair-btn { background: white; border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; font-family: inherit; cursor: pointer; }
 .pair-btn:hover { border-color: var(--primary); color: var(--primary); }
+
+.menu-toggle, .menu-backdrop { display: none; }
+
+/* =========================================
+   МОБИЛЬНАЯ ВЕРСИЯ (Адаптивность)
+   ========================================= */
+@media (max-width: 768px) {
+    body { height: 100vh; height: 100dvh; }
+    .layout { flex-direction: column; }
+    .main-content { width: 100%; min-height: 0; }
+
+    /* Меню выезжает слева, с подписями */
+    .sidebar {
+        position: fixed; top: 0; bottom: 0; left: 0; z-index: 100;
+        width: 270px; max-width: 82vw; overflow-y: auto;
+        transform: translateX(-100%); visibility: hidden; transition: 0.25s;
+    }
+    .menu { flex: 1; }
+    .menu a { padding: 14px 24px; }
+    .menu-open .sidebar { transform: none; visibility: visible; }
+    .menu-open .menu-backdrop { display: block; position: fixed; inset: 0; z-index: 90; background: rgba(15,23,42,0.5); }
+    .menu-toggle { display: block; width: 44px; height: 44px; border: none; background: none; font-size: 26px; cursor: pointer; color: var(--text-dark); }
+
+    .topbar { height: 56px; flex-shrink: 0; padding: 0 12px; }
+    .content { flex: 1; padding: 14px 12px 40px; }
+    .card { padding: 16px; }
+    .page-header h2 { font-size: 20px; }
+    .dashboard, .grid-form { grid-template-columns: minmax(0, 1fr); }
+
+    /* Поля на всю ширину; 16px, чтобы iPhone не увеличивал экран */
+    input:not([type="checkbox"]), select {
+        width: 100%; min-width: 0; min-height: 44px; font-size: 16px; background: white;
+    }
+    input[type="date"], input[type="time"] { display: block; -webkit-appearance: none; appearance: none; }
+    input[type="checkbox"] { width: 20px; height: 20px; flex-shrink: 0; }
+    .checkbox-label { min-height: 36px; }
+    button, .btn-primary { min-height: 44px; }
+    .btn-icon { min-width: 44px; }
+
+    .inline-form { flex-direction: column; align-items: stretch; }
+    .inline-form .checkbox-label { justify-content: flex-start; }
+    /* Заголовок списка и поиск/фильтры друг под другом */
+    .card > div:not([class]):has(h3), .card > div:not([class]):has(h3) > div, .card > div:not([class]):has(h3) form {
+        flex-wrap: wrap; gap: 10px; width: 100%;
+    }
+
+    .pair-btn { flex: 1 1 calc(50% - 8px); }
+
+    /* Таблицы -> карточки */
+    .data-table, .data-table tbody, .data-table tr, .data-table td { display: block; width: 100%; }
+    .data-table thead { display: none; }
+    .data-table tr { border: 1px solid var(--border); border-radius: 10px; padding: 6px 12px; margin-bottom: 10px; }
+    .data-table td {
+        display: flex; justify-content: space-between; align-items: center; gap: 12px;
+        padding: 6px 0; border: none; text-align: right; overflow-wrap: anywhere;
+    }
+    .data-table td[data-label]::before { content: attr(data-label); color: var(--text-muted); font-size: 12px; text-align: left; flex-shrink: 0; }
+    .data-table td[colspan] { justify-content: center; text-align: center; }
+    .data-table td.empty, .data-table td[data-label="№"] { display: none; }
+}

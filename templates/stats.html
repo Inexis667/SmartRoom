@@ -27,6 +27,7 @@
 
     const ctx = document.getElementById('roomsChart').getContext('2d');
 
+    if (window.innerWidth <= 768) Chart.defaults.aspectRatio = 0.8;
     new Chart(ctx, {
         type: 'bar',
         data: {

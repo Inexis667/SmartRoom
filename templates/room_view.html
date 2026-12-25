@@ -11,15 +11,14 @@
 }
 </script>
 
-<div class="page-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
+<div class="page-header room-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
     <div>
         <h2 style="margin: 0; color: #1e293b;">3D-Конструктор: {{ room.name }}</h2>
     </div>
     <div style="display: flex; gap: 10px; flex-wrap: wrap;">
         {% if not is_readonly %}
         <div id="toolbar" style="display: none; gap: 8px; flex-wrap: wrap; align-items: center;">
-            <span style="font-weight: 600; color: #64748b; font-size: 14px; margin-right: 5px;">Инструменты:</span>
-
+            <div class="tool-list">
             <button onclick="selectTool('desk_1')" id="btn-desk_1" class="tool-btn">Парта (1)</button>
             <button onclick="selectTool('desk')" id="btn-desk" class="tool-btn">Парта (2)</button>
             <button onclick="selectTool('desk_3')" id="btn-desk_3" class="tool-btn">Парта (3)</button>
@@ -29,8 +28,6 @@
             <button onclick="selectTool('chair')" id="btn-chair" class="tool-btn">Стул</button>
             <button onclick="selectTool('armchair')" id="btn-armchair" class="tool-btn">Кресло</button>
 
-            <span style="border-left: 1px solid #cbd5e1; height: 24px; margin: 0 4px;"></span>
-
             <button onclick="selectTool('board')" id="btn-board" class="tool-btn">Доска</button>
             <button onclick="selectTool('projector')" id="btn-projector" class="tool-btn">Проектор</button>
             <button onclick="selectTool('ac')" id="btn-ac" class="tool-btn">Кондер</button>
@@ -38,13 +35,14 @@
             <button onclick="selectTool('window')" id="btn-window" class="tool-btn">Окно</button>
             <button onclick="selectTool('door')" id="btn-door" class="tool-btn">Дверь</button>
 
-            <span style="border-left: 1px solid #cbd5e1; height: 24px; margin: 0 4px;"></span>
-
+            </div>
+            <div class="tool-actions">
             <button onclick="selectTool(null)" id="btn-none" class="tool-btn" style="background: #e2e8f0; color: #475569;">Отмена (Крутить)</button>
             <button onclick="rotateSelected(-1)" class="btn-primary" style="background: #f59e0b; padding: 8px 12px;">↺</button>
             <button onclick="rotateSelected(1)" class="btn-primary" style="background: #f59e0b; padding: 8px 12px;">↻</button>
             <button onclick="deleteSelected()" class="btn-primary" style="background: #ef4444; padding: 8px 12px;">Удалить</button>
             <button onclick="saveLayout()" class="btn-primary" style="background: #10b981; padding: 8px 12px;">Сохранить</button>
+            </div>
         </div>
         <button onclick="toggleEdit()" id="editBtn" class="btn-primary" style="background: #0f172a;">Режим редактирования</button>
         {% endif %}
@@ -60,11 +58,22 @@
     }
     .tool-btn:hover { background: #f1f5f9; }
     .tool-btn.active { background: #2563eb; color: white; border-color: #2563eb; }
+    .tool-list, .tool-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    @media (max-width: 768px) {
+        .room-header { flex-direction: column; align-items: stretch !important; gap: 10px; }
+        #toolbar { width: 100%; min-width: 0; flex-direction: column; }
+        .room-header > div:last-child { min-width: 0; }
+        .tool-list { flex-wrap: nowrap; overflow-x: auto; width: 100%; padding-bottom: 6px; }
+        .tool-list button { flex-shrink: 0; }
+        .tool-actions button { flex: 1; }
+        [id="3d-container"] { height: 62vh !important; min-height: 320px; border-radius: 14px !important; }
+        #status { top: 8px !important; left: 8px !important; right: 8px; font-size: 12px; pointer-events: none; }
+    }
 </style>
 
 <div id="3d-container" style="width: 100%; height: 700px; background: #f8fafc; border-radius: 24px; overflow: hidden; box-shadow: 0 20px 40px rgba(0,0,0,0.1); position: relative;">
     <div id="status" style="position: absolute; top: 20px; left: 20px; background: rgba(255,255,255,0.9); padding: 10px 20px; border-radius: 12px; font-weight: 600; color: #475569; z-index: 10; display: none;">
-        <i class="fa-solid fa-pen"></i> Выбери инструмент. Крути ЛКМ, двигай ПКМ.
+        <i class="fa-solid fa-pen"></i> Выбери инструмент и нажми на пол или стену. Тяни объект, чтобы передвинуть.
     </div>
 </div>
 
@@ -85,6 +94,7 @@
 
     const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 1000);
     camera.position.set(0, 15, 25);
+    if (camera.aspect < 1) camera.position.set(0, 30, 40); // узкий экран: отъезжаем дальше
     camera.lookAt(0, 0, 0);
 
         const isMobile = window.innerWidth < 768;
@@ -459,8 +469,18 @@
     const mouse = new THREE.Vector2();
     const clickable = [floor, backWall, leftWall, rightWall];
 
-    // --- МЫШЬ ---
-    renderer.domElement.addEventListener('mousedown', (event) => {
+    // --- МЫШЬ И КАСАНИЯ ---
+    let downX = 0, downY = 0, moved = false;
+
+    function stopDrag() {
+        isDragging = false;
+        controls.enabled = true;
+    }
+
+    renderer.domElement.addEventListener('pointerdown', (event) => {
+        // Второй палец — это масштаб/поворот камеры, а не перетаскивание
+        if (!event.isPrimary) { moved = true; stopDrag(); return; }
+        downX = event.clientX; downY = event.clientY; moved = false;
         if (!isEditMode) return;
         if (event.button !== 0) return;
 
@@ -500,7 +520,11 @@
         }
     });
 
-    renderer.domElement.addEventListener('mousemove', (event) => {
+    renderer.domElement.addEventListener('pointermove', (event) => {
+        if (!event.isPrimary) return;
+        // Дрожание пальца до 8px считаем обычным тапом
+        if (Math.hypot(event.clientX - downX, event.clientY - downY) > 8) moved = true;
+        if (!moved) return;
         if (!isDragging || !selectedObject) return;
 
         const rect = renderer.domElement.getBoundingClientRect();
@@ -561,15 +585,11 @@
         }
     });
 
-    window.addEventListener('mouseup', () => {
-        if (isDragging) {
-            isDragging = false;
-            controls.enabled = true;
-        }
-    });
+    window.addEventListener('pointerup', stopDrag);
+    window.addEventListener('pointercancel', stopDrag);
 
     renderer.domElement.addEventListener('click', (event) => {
-        if (!isEditMode || isDragging) return;
+        if (!isEditMode || isDragging || moved) return; // после перетаскивания ничего не ставим
         if (!currentTool) return;
         if (event.button !== 0) return;
 
