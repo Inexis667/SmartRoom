@@ -154,10 +154,15 @@ def delete_room(room_id):
         if seats_count:
             abort(400, description=f"У аудитории есть схема (объектов: {seats_count}). "
                                    "Чтобы она не пропала, удаление запрещено. Сначала очистите схему в конструкторе.")
-        try:
-            db.execute("DELETE FROM rooms WHERE id = ?", (room_id,))
-        except sqlite3.IntegrityError:
-            return "Нельзя удалить аудиторию, к которой привязаны занятия.", 400
+        # Занятия не удаляем: переносим их в аудиторию "Не указана"
+        if db.execute("SELECT 1 FROM lessons WHERE room_id = ?", (room_id,)).fetchone():
+            db.execute("INSERT OR IGNORE INTO rooms (name, capacity) VALUES ('Не указана', 30)")
+            spare_id = db.execute("SELECT id FROM rooms WHERE name = 'Не указана'").fetchone()[0]
+            if spare_id == room_id:
+                abort(400, description='Это служебная аудитория для занятий без кабинета. Пока в ней есть занятия, удалить её нельзя.')
+            db.execute("UPDATE lessons SET room_id = ? WHERE room_id = ?", (spare_id, room_id))
+
+        db.execute("DELETE FROM rooms WHERE id = ?", (room_id,))
     return redirect(url_for("rooms"))
 
 
