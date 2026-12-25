@@ -1,0 +1,17 @@
+{% if times %}
+<div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px;">
+    {% for start, end in times %}
+    <button type="button" class="pair-btn" data-start="{{ start }}" data-end="{{ end }}">
+        <strong>{{ loop.index }} пара</strong> {{ start }}–{{ end }}
+    </button>
+    {% endfor %}
+</div>
+<script>
+    document.querySelectorAll('.pair-btn').forEach(btn => btn.addEventListener('click', () => {
+        const form = btn.closest('.card').querySelector('form');
+        form.start_time.value = btn.dataset.start;
+        form.end_time.value = btn.dataset.end;
+        form.dispatchEvent(new Event('change'));
+    }));
+</script>
+{% endif %}

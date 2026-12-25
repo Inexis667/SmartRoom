@@ -8,7 +8,8 @@
 {% if not is_readonly %}
 <div class="card">
     <h3>Добавить занятие</h3>
-    <form action="/schedule/add" method="POST" class="grid-form">
+    {% include "pairs.html" %}
+    <form action="/schedule/add" method="POST" class="grid-form" id="add-form">
         <div class="form-group">
             <label>Дата</label>
             <input type="date" name="lesson_date" required>
@@ -53,7 +54,7 @@
             <select name="room_id" required>
                 <option value="">Выберите кабинет</option>
                 {% for room in rooms %}
-                    <option value="{{ room.id }}">{{ room.name }}</option>
+                    <option value="{{ room.id }}">{{ room.name }} ({{ room.capacity }} мест)</option>
                 {% endfor %}
             </select>
         </div>
@@ -141,8 +142,32 @@
     {% endif %}
 </div>
 
+{% if not is_readonly %}
 <script>
-    document.getElementById('start_time').addEventListener('change', function() {
+    // Помечаем тех, кто уже занят в выбранные день и время
+    const addForm = document.getElementById('add-form');
+    async function markBusy() {
+        const { lesson_date, start_time, end_time } = addForm;
+        let busy = {};
+        if (lesson_date.value && start_time.value && end_time.value) {
+            const query = new URLSearchParams({ date: lesson_date.value, start: start_time.value, end: end_time.value });
+            busy = await (await fetch('/api/busy?' + query)).json();
+        }
+        for (const name of ['group_id', 'teacher_id', 'room_id']) {
+            for (const option of addForm[name].options) {
+                option.dataset.label ??= option.textContent;
+                option.disabled = (busy[name] || []).includes(Number(option.value));
+                option.textContent = option.dataset.label + (option.disabled ? ' — занято' : '');
+            }
+            if (addForm[name].selectedOptions[0]?.disabled) addForm[name].value = '';
+        }
+    }
+    addForm.addEventListener('change', markBusy);
+</script>
+{% endif %}
+
+<script>
+    document.getElementById('start_time')?.addEventListener('change', function() {
         if (!this.value) return;
         let [hours, minutes] = this.value.split(':').map(Number);
         let date = new Date();

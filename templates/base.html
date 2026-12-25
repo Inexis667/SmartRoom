@@ -47,7 +47,10 @@
                 <i class="fa-solid fa-right-to-bracket"></i> Войти как админ
             </a>
             {% else %}
-            <a href="/logout" style="background: #7f1d1d; color: #fca5a5; margin-top: auto;">
+            <a href="/backup" style="margin-top: auto;">
+                <i class="fa-solid fa-download"></i> Скачать копию базы
+            </a>
+            <a href="/logout" style="background: #7f1d1d; color: #fca5a5;">
                 <i class="fa-solid fa-right-from-bracket"></i> Выйти
             </a>
             {% endif %}
@@ -58,13 +61,10 @@
     <div class="main-content">
         <!-- Верхняя панель -->
         <header class="topbar">
-            <div class="search-bar">
-                <i class="fa-solid fa-magnifying-glass"></i>
-                <input type="text" placeholder="Поиск...">
-            </div>
+            <div></div>
             <div class="user-profile">
                 <div class="avatar"><i class="fa-solid fa-user"></i></div>
-                <span>Администратор</span>
+                <span>{{ 'Гость' if is_readonly else 'Администратор' }}</span>
             </div>
         </header>
 
@@ -74,6 +74,13 @@
         </main>
     </div>
 </div>
+
+<script>
+    // Подтверждение перед любым удалением
+    document.querySelectorAll('form[action*="/delete/"]').forEach(form => {
+        form.addEventListener('submit', e => { if (!confirm('Точно удалить?')) e.preventDefault(); });
+    });
+</script>
 
 </body>
 </html>

@@ -94,6 +94,15 @@ def index():
 
 # --- УПРАВЛЕНИЕ АУДИТОРИЯМИ ---
 
+def group_by_floor(rooms):
+    """Этаж — первая цифра номера. Названия без цифры ("зал", "НВП") идут в "Другие"."""
+    floors = {}
+    for room in rooms:
+        first = room["name"][:1]
+        floors.setdefault(int(first) if first.isdecimal() else 99, []).append(room)
+    return [("Другие" if n == 99 else f"{n} этаж", floors[n]) for n in sorted(floors)]
+
+
 @app.route("/rooms")
 def rooms():
     search = request.args.get("search", "").strip()
@@ -117,7 +126,8 @@ def rooms():
 
         all_rooms = db.execute(query, params).fetchall()
 
-    return render_template("rooms.html", rooms=all_rooms, search=search, current_floor=floor_filter)
+    return render_template("rooms.html", rooms=all_rooms, floors=group_by_floor(all_rooms),
+                           search=search, current_floor=floor_filter)
 
 
 @app.route("/rooms/add", methods=["POST"])
@@ -597,6 +607,33 @@ def lesson_error(db, data, old=None):
     return None
 
 
+def pair_times(db):
+    """Самые частые промежутки из расписания — для кнопок "1 пара", "2 пара"..."""
+    rows = db.execute("""
+        SELECT start_time, end_time FROM lessons
+        GROUP BY start_time, end_time ORDER BY COUNT(*) DESC LIMIT 7
+    """).fetchall()
+    return sorted((r["start_time"], r["end_time"]) for r in rows)
+
+
+@app.route("/api/busy")
+def busy():
+    """Кто занят в этот день недели и время. Только читает."""
+    args = (request.args.get("date", ""), request.args.get("end", ""), request.args.get("start", ""))
+    with get_connection() as db:
+        rows = db.execute("""
+            SELECT room_id, teacher_id, group_id FROM lessons
+            WHERE strftime('%w', lesson_date) = strftime('%w', ?) AND start_time < ? AND end_time > ?
+        """, args).fetchall()
+        rooms = {r[0] for r in db.execute("SELECT id FROM rooms WHERE name = 'Не указана'")}
+        teachers = {r[0] for r in db.execute("SELECT id FROM teachers WHERE full_name = 'Вакансия'")}
+    return {
+        "room_id": sorted({r["room_id"] for r in rows} - rooms),
+        "teacher_id": sorted({r["teacher_id"] for r in rows} - teachers),
+        "group_id": sorted({r["group_id"] for r in rows}),
+    }
+
+
 @app.route("/schedule")
 def schedule():
     group_filter = request.args.get("group", "")
@@ -641,7 +678,11 @@ def schedule():
 
         lessons = db.execute(query, params).fetchall()
 
+    with get_connection() as db:
+        times = pair_times(db)
+
     return render_template("schedule.html",
+                           times=times,
                            groups=groups,
                            teachers=teachers,
                            subjects=subjects,
@@ -711,53 +752,50 @@ def delete_lesson(lesson_id):
 
 # --- СВОБОДНЫЕ АУДИТОРИИ ---
 
+DAYS = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота"]
+
+
 @app.route("/free-rooms")
 def free_rooms():
-    return render_template("free_rooms.html")
+    with get_connection() as db:
+        times = pair_times(db)
+    return render_template("free_rooms.html", days=DAYS, times=times, form={"day": str(min(datetime.now().isoweekday(), 6))})
 
 
 @app.route("/free-rooms/search", methods=["POST"])
 def search_free_rooms():
-    lesson_date = request.form.get("lesson_date")
-    start_time = request.form.get("start_time")
-    end_time = request.form.get("end_time")
-    students_count = request.form.get("students_count", 0)
-    requires_computers = 1 if request.form.get("requires_computers") == "on" else 0
+    form = request.form.to_dict()
+    day = form.get("day", "")
+    start_time, end_time = form.get("start_time", ""), form.get("end_time", "")
 
-    if not lesson_date or not start_time or not end_time:
-        return "Заполните дату и время.", 400
+    if day not in {"1", "2", "3", "4", "5", "6"} or not start_time or not end_time:
+        abort(400, description="Выберите день и время.")
     if start_time >= end_time:
-        return "Время начала должно быть раньше времени окончания.", 400
+        abort(400, description="Время начала должно быть раньше времени окончания.")
 
-    try:
-        students_count = int(students_count)
-    except ValueError:
-        students_count = 0
+    count = form.get("students_count", "")
+    students_count = int(count) if count.isdecimal() else 0
+
+    query = """
+        SELECT * FROM rooms
+        WHERE is_available = 1 AND capacity >= ? AND name != 'Не указана'
+          AND id NOT IN (
+              SELECT room_id FROM lessons
+              WHERE CAST(strftime('%w', lesson_date) AS INTEGER) = ?
+                AND start_time < ? AND end_time > ?
+          )
+    """
+    for column in ("has_board", "has_projector", "has_computers"):
+        if form.get(column) == "on":
+            query += f" AND {column} = 1"
+    query += " ORDER BY name"
 
     with get_connection() as db:
-        query = """
-            SELECT * FROM rooms
-            WHERE is_available = 1
-              AND capacity >= ?
-              AND (? = 0 OR has_computers = 1)
-              AND name != 'Не указана'
-              AND id NOT IN (
-                  SELECT room_id FROM lessons
-                  WHERE strftime('%w', lesson_date) = strftime('%w', ?)
-                    AND start_time < ?
-                    AND end_time > ?
-              )
-            ORDER BY capacity ASC, name ASC
-        """
-        free = db.execute(query, (students_count, requires_computers, lesson_date, end_time, start_time)).fetchall()
+        free = db.execute(query, (students_count, int(day), end_time, start_time)).fetchall()
+        times = pair_times(db)
 
-    return render_template("free_rooms.html",
-                           free_rooms=free,
-                           lesson_date=lesson_date,
-                           start_time=start_time,
-                           end_time=end_time,
-                           students_count=students_count,
-                           requires_computers=requires_computers)
+    return render_template("free_rooms.html", days=DAYS, times=times, form=form,
+                           free_count=len(free), floors=group_by_floor(free))
 
 
 # --- СТАТИСТИКА ---
